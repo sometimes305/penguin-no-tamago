@@ -2107,6 +2107,8 @@ function rainbowEgg(){
 // hammers grow a little more slowly, leaving room to build up each run.
 const maxGrade=99,hammerCap=999,blockSize=10
 const hardnessFactor=5,permanentFactor=4.8,salesFactor=20,surveyExponent=2.75
+const feedBaseLevels=25
+const feedLastGrade=feedBaseLevels+(maxGrade-1)*blockSize
 const hardnessAt=grade=>hardnessFactor**(grade-1)
 const salesAt=grade=>salesFactor**(grade-1)
 // Keep hits, criticals and saved shockwaves finite even long after every
@@ -2130,7 +2132,7 @@ const upgrades=[
  ['crit','会心の一撃',200,2.6,12],
  ['wave','殻の波紋',120,2.4,20],
  ['reach','コイン回収',20,2.1,15],
- ['feed','栄養たっぷりの魚',90,2.3,25],
+ ['feed','栄養たっぷりの魚',90,2.3,Infinity],
  ['nest','氷の巣',500,2.8,15],
  ['burst','爆弾卵',1500,3,8],
  ['space','群れの上限',400,2.6,10],
@@ -2204,15 +2206,21 @@ function costAt(row,level){
  if(row[0]==='strength'&&s.cleared)row=playerHammer
  const [id,,first,ratio]=row
  const discount=lab('deal')
+ // Beyond the last grade keep adding the last price increase. This keeps
+ // uncapped prices finite without another jump in egg sales.
+ if(id==='feed'&&level>=feedLastGrade){
+  const last=costAt(row,feedLastGrade-1)
+  return last+(last-costAt(row,feedLastGrade-2))*(level-feedLastGrade+1)
+ }
  const k=id+':'+level+':'+discount
  if(!prices.has(k)){
-  if((id==='hammer'||id==='strength')&&level>=blockSize){
-   // Anchor at the unrounded Lv.10 price, then round once after discount.
-   // Lv.11–20 is the reference block. The next blocks cost 103%, 106%, …
-   // of that block after accounting for the increase in earnings.
-   const anchor=first*ratio**(blockSize-1)
-   const block=Math.floor((level-blockSize)/blockSize)
-   const growth=salesFactor**((level+1-blockSize)/blockSize)
+  const start=id==='feed'?feedBaseLevels:blockSize
+  if((id==='hammer'||id==='strength'||id==='feed')&&level>=start){
+   // Anchor at the unrounded Lv.10 hammer or Lv.25 fish price. Each
+   // later block costs 3% more relative to the first after sales growth.
+   const anchor=first*ratio**(start-1)
+   const block=Math.floor((level-start)/blockSize)
+   const growth=salesFactor**((level+1-start)/blockSize)
    const price=anchor*growth*(1+.03*block)*(1-.05*discount)
    prices.set(k,Math.ceil(price))
    return prices.get(k)
@@ -2281,6 +2289,7 @@ const preferences=(data={})=>({
 const firstLay=()=>1+2*rnd()
 const layInterval=()=>1.8+.8*rnd()
 const layRate=p=>stats().feed/100*(p.kind===breed.fast?1.6:1)
+const eggRoom=()=>Math.max(0,48+s.flock.length*2-s.eggs.length)
 const blank=prefs=>({layVersion:2,pendingRun:false,ending:'',cleared:false,clearPending:false,endingHits:0,marks:[],found:[0],coins:0,income:0,total:0,best:0,levels:{},research:{},grade:1,points:0,auto:false,flock:[
  {x:.32,y:.51,kind:0,dir:1,lay:firstLay(),age:0},
  {x:.69,y:.69,kind:0,dir:-1,lay:firstLay(),age:0}],
@@ -2753,6 +2762,21 @@ function quote(row,amount=buyAmount){
  const from=base(row[0]),end=Math.min(row[4],from+amount)
  let target=from,fee=0
  while(target<end){
+  // Past the last grade, sum the arithmetic progression directly. MAX
+  // must not loop once per level when a very large wallet is carried in.
+  if(row[0]==='feed'&&target>=feedLastGrade){
+   const first=costAt(row,target)
+   const total=n=>fee+n*(first+costAt(row,target+n-1))/2
+   if(amount!==Infinity)return {target:end,fee:total(end-target)}
+   if(fee+first>s.coins)return target===from?{target:from+1,fee:first}:{target,fee}
+   let low=1,high=Number.MAX_SAFE_INTEGER-target
+   while(low<high){
+    const mid=low+Math.ceil((high-low)/2)
+    if(total(mid)<=s.coins)low=mid
+    else high=mid-1
+   }
+   return {target:target+low,fee:total(low)}
+  }
   const next=fee+costAt(row,target)
   // If nothing is affordable, still display the price of the next level.
   if(amount===Infinity&&target>from&&next>s.coins)break
@@ -3370,9 +3394,17 @@ function walk(p,dt,now){
   p.lay-=dt*rate
   // Faster layers still get time to walk and can lay mid-glide.
   if(p.lay<=.35&&!p.ready&&!p.act){p.pose=.67/rate;p.ready=true}
-  if(p.lay<=0){
-   if(s.eggs.length<48+s.flock.length*2)lay(p)
-   p.lay+=layInterval();p.ready=false
+  // A fast layer may finish several cycles in a frame. Discard missed
+  // cycles once the field fills instead of queueing a burst for later.
+  while(p.lay<=0){
+   p.ready=false
+   if(!eggRoom()){
+    const interval=layInterval()
+    p.lay=interval-(-p.lay%interval)
+    break
+   }
+   lay(p)
+   p.lay+=layInterval()
   }
  }
  if(p.act){
@@ -3413,8 +3445,8 @@ function walk(p,dt,now){
  }
 }
 function lay(p,roll=rnd){
- const k=p.kind,v=stats(),room=48+s.flock.length*2-s.eggs.length
- const count=Math.min(room,k===breed.mama?(roll()<.5?2:3):1)
+ const k=p.kind,v=stats()
+ const count=Math.min(eggRoom(),k===breed.mama?(roll()<.5?2:3):1)
  for(let i=0;i<count;i++){
   // A clutch fans out once at the tail. Existing eggs never move.
   const x=clamp(p.x-p.dir*(33+(i===2?28:0))*U/W,.035,.965)
