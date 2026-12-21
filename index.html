@@ -2120,9 +2120,10 @@ function powerText(level,power){
  const exponent=Math.floor(log)
  return (10**(log-exponent)).toFixed(2)+'e+'+exponent
 }
-// The first purchase unlocks ★2. Invert the pearl curve so each later
-// unlock needs another 5% of the original run's grade-adjusted income.
-const gradeFee=level=>Math.round(30*(salesFactor**level*(1+.05*level))**(1/surveyExponent))
+// One egg grade or ten permanent hammer levels share the same income curve.
+// Past the last grade, only the gradual increase in time remains.
+const gradeIncome=steps=>salesAt(1+Math.min(steps,maxGrade-1))*(1+.05*steps)
+const gradeFee=level=>Math.round(30*gradeIncome(level)**(1/surveyExponent))
 const upgrades=[
  // id, label, starting price, price ratio, level cap
  ['hammer','木づち',30,2.3,hammerCap],
@@ -2573,13 +2574,11 @@ const requirements=id=>projectById.get(id)[5].map(r=>Array.isArray(r)?r:[r,1])
 function projectFee(id,level){
  const [,,first,step]=projectById.get(id)
  if(endlessProjects.has(id)&&level>=blockSize){
-  // Lv.11 costs 13 pearls, one more than the assistant's Lv.10.
-  // Price ten levels per grade, independent of the currently selected grade.
-  // Beyond the last grade only the time and income factors keep rising.
+  // Lv.11 costs 13 pearls. Only the sales perk pays for its own income
+  // multiplier. Changing the selected egg grade never changes a quote.
   const blocks=(level-blockSize)/blockSize
-  const sales=salesAt(1+Math.min(blocks,maxGrade-1))
-  const income=(1+level)/(1+blockSize)
-  return Math.round(13*(sales*(1+.05*blocks)*income)**(1/surveyExponent))
+  const incomeBonus=id==='pay'?(1+level)/(1+blockSize):1
+  return Math.round(13*(gradeIncome(blocks)*incomeBonus)**(1/surveyExponent))
  }
  return typeof first==='function'?first(level):first+level*step
 }
