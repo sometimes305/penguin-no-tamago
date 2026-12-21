@@ -2014,13 +2014,16 @@ const layRate=p=>stats().feed/100*(p.kind===breed.fast?1.6:1)
 const blank=prefs=>({layVersion:2,pendingRun:false,ending:'',cleared:false,clearPending:false,endingHits:0,marks:[],found:[0],coins:0,income:0,total:0,best:0,levels:{},research:{},grade:1,points:0,auto:false,flock:[
  {x:.32,y:.51,kind:0,dir:1,lay:firstLay(),age:0},
  {x:.69,y:.69,kind:0,dir:-1,lay:firstLay(),age:0}],
- eggs:[],seen:[0,0,0,0],dry:0,...preferences(prefs)})
-let s=blank(),storage=true,firstVisit=true
+ eggs:[],seen:[0,0,0,0],dry:0,howToSeen:false,...preferences(prefs)})
+let s=blank(),storage=true
 try{
  const old=JSON.parse(localStorage.getItem(key))
  if(old&&(old.flock?.length||old.pendingRun)){
-  firstVisit=false
   s={...old,...preferences(old)}
+  // Earlier versions autosaved during loading, even before the guide appeared.
+  if(typeof s.howToSeen!=='boolean'){
+   s.howToSeen=!!(s.total>0||s.points>0||s.pendingRun||s.ending||s.cleared)
+  }
   delete s.sound
   delete s.sfxPack
   delete s.soundVersion
@@ -2571,7 +2574,7 @@ function departure(){
  $('#gain').prepend(icon(17))
  $('#go').onclick=()=>{
   if(s.pendingRun)return
-  s={...blank(s),pendingRun:true,found:s.found,total:s.total,seen:s.seen,best:s.best,research:s.research,grade:s.grade,
+  s={...blank(s),pendingRun:true,howToSeen:s.howToSeen,found:s.found,total:s.total,seen:s.seen,best:s.best,research:s.research,grade:s.grade,
    ending:s.ending,cleared:s.cleared,endingHits:s.endingHits,marks:s.marks,points:s.points+add,flock:[],buddyPool:buddyCounts(),buddies:picks}
   clearField();save();dialog.close();openPrestige()
  }
@@ -2763,17 +2766,25 @@ function showHowTo(welcome=false){
  $('#lessonPrice').hidden=base('hammer')>0
  if(!$('#lessonPrice').hidden)$('#lessonCost').textContent=cost(upgrades.find(([id])=>id==='hammer'))+'枚'
  $('#bombTip').hidden=welcome
- $('#closeHowTo').textContent=welcome?'ゲームを始める':'設定に戻る'
+ const close=$('#closeHowTo')
+ close.textContent=welcome?'ゲームを始める':'設定に戻る'
+ function dismiss(){
+  if(!howTo.open)return
+  if(welcome){
+   s.howToSeen=true
+   save()
+  }
+  howTo.close()
+ }
+ close.onclick=dismiss
+ howTo.oncancel=e=>{e.preventDefault();dismiss()}
  howTo.showModal()
  howTo.scrollTop=0
 }
-$('#closeHowTo').onclick=()=>howTo.close()
 function showWelcome(){
- if(!firstVisit)return
- firstVisit=false
+ if(s.howToSeen||howTo.open)return
  draw()
  showHowTo(true)
- save()
 }
 function settings(){
  $('#back').hidden=false
