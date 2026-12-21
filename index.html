@@ -444,6 +444,16 @@ nav button.active{color:#092847;border-color:#d2faff;background:linear-gradient(
 #navRebirth.ready{color:#563211;background:linear-gradient(#fff39c,#ffcb51);border-color:#ffedac;box-shadow:0 3px #99561f,inset 0 -3px #eea037}
 #navRebirth:hover{filter:brightness(1.12)}
 #hudRebirth{position:absolute;right:-6px;top:-14px;min-width:30px;padding:1px 5px;color:white;font:400 15px/1 var(--pixel);border:2px solid #ffe695;border-radius:6px;background:#673c93;box-shadow:0 2px #2e2053}
+#buyCount{flex:none;display:flex;align-items:center;margin:0 .75em .38em;padding:2px;gap:2px;background:#0e2849;border:1px solid #487fa9;border-radius:7px;color:#c8eaff}
+#buyCount span{padding:0 .65em;font-size:.8em}
+#buyCount button{flex:1;min-width:0;min-height:34px;padding:0;border-radius:4px;font:400 clamp(17px,5cqi,21px)/1 var(--pixel)}
+#buyCount button[aria-pressed=true]{background:linear-gradient(#c1f8ff,#78dafa);color:#092847;box-shadow:inset 0 -2px #459bce}
+@media(hover:hover){#buyCount button[aria-pressed=false]:hover{background:#234f7d;color:white}}
+@media(max-aspect-ratio:1/1),(max-height:520px){
+ #buyCount{margin-bottom:2px}
+ #buyCount button{min-height:29px}
+}
+@container (max-width:310px){#buyCount span{display:none}}
 #list{scrollbar-color:#80cfea #163254;padding-top:5px}
 #list .row{background:linear-gradient(115deg,#214568 0%,#163458 62%,#143153 62%);border-color:#487fa9;border-radius:8px;box-shadow:inset 0 2px #ffffff18,0 3px #081b36;gap:.55em}
 #list .row{padding:.65em .55em;min-height:5.15em}
@@ -479,6 +489,17 @@ nav button.active{color:#092847;border-color:#d2faff;background:linear-gradient(
  aside{box-shadow:inset 0 2px #c5f3ff}
  nav{padding:.85em .75em .5em}
  #list .row{min-height:4.2em;padding:.5em .65em}
+}
+#list button.row em{white-space:normal;text-wrap:balance}
+@container (max-width:360px){
+ #list button.row{padding-inline:.46em}
+ #list button.row em{font-size:15px;letter-spacing:0}
+ #list button.row .price{font-size:16px;letter-spacing:0;padding-inline:.3em;gap:.14em}
+}
+@container (max-width:300px){
+ #list button.row{flex-wrap:wrap;justify-content:space-between}
+ #list button.row div{min-width:65%}
+ #list button.row .price{margin-left:auto}
 }
 /* Discovery and guide share the rarity colors. */
 [data-rank]{--rank:#deefff;--ribbon:linear-gradient(#deefff,#b3cde5)}
@@ -643,6 +664,13 @@ nav button.active{color:#092847;border-color:#d2faff;background:linear-gradient(
   <button id="guide">図鑑</button>
   <button id="navRebirth"><i data-art="17"></i>転生<small id="hudRebirth" hidden></small></button>
  </nav>
+ <div id="buyCount" role="group" aria-label="強化の購入数" hidden>
+  <span>購入数</span>
+  <button id="buy1" type="button" aria-pressed="true">×1</button>
+  <button id="buy10" type="button" aria-pressed="false">×10</button>
+  <button id="buy100" type="button" aria-pressed="false">×100</button>
+  <button id="buyMax" type="button" aria-pressed="false">MAX</button>
+ </div>
  <div id="list"></div>
 </aside>
 </main>
@@ -2075,14 +2103,23 @@ function rainbowEgg(){
  for(const [x,y,w,h] of [[7,4,2,6],[5,6,6,2],[5,11,2,2],[14,16,1,5],[12,18,5,1]])c.fillRect(x*2,y*2,w*2,h*2)
  return a
 }
-// A grade multiplies hardness by 5 and the whole payout by 20. Match those
-// factors every ten hammer levels, with a linear time surcharge per block.
+// Per ten levels, ordinary hammers keep up with one grade while permanent
+// hammers grow a little more slowly, leaving room to build up each run.
 const maxGrade=99,hammerCap=999,blockSize=10
-const hardnessFactor=5,salesFactor=20,surveyExponent=2.75
+const hardnessFactor=5,permanentFactor=4.8,salesFactor=20,surveyExponent=2.75
 const hardnessAt=grade=>hardnessFactor**(grade-1)
 const salesAt=grade=>salesFactor**(grade-1)
-const hammerBonus=level=>level<=blockSize?level:
- Math.round(blockSize*hardnessFactor**((level-blockSize)/blockSize))
+// Keep hits, criticals and saved shockwaves finite even long after every
+// possible shell breaks in one hit. Beyond this, display from the exponent.
+const safeHit=1e300
+const hammerBonus=(level,factor=hardnessFactor)=>level<=blockSize?level:
+ Math.min(safeHit,Math.round(blockSize*factor**((level-blockSize)/blockSize)))
+function powerText(level,power){
+ if(power<safeHit)return fmt(power)
+ const log=Math.log10(blockSize)+(level-blockSize)/blockSize*Math.log10(permanentFactor)
+ const exponent=Math.floor(log)
+ return (10**(log-exponent)).toFixed(2)+'e+'+exponent
+}
 // The first purchase unlocks ★2. Invert the pearl curve so each later
 // unlock needs another 5% of the original run's grade-adjusted income.
 const gradeFee=level=>Math.round(30*(salesFactor**level*(1+.05*level))**(1/surveyExponent))
@@ -2102,16 +2139,10 @@ const upgrades=[
 ]
 const changeIn=(label,value,unit='')=>(level,next)=>
  label+'　'+value(level)+(next===level?'':' → '+value(next))+unit
-// Permanent hammers add flat power through Lv.10. Every later level adds
-// one percentage point to the hit, including this run's hammer upgrades.
-const hitRate=level=>1+Math.max(0,level-blockSize)/100
+// Add the two bonuses so buying both never multiplies their growth.
 const hammerDamage=(normal,permanent)=>
- (1+hammerBonus(normal)+Math.min(permanent,blockSize))*hitRate(permanent)
-function hammerEffect(baseLabel,hitLabel){
- const flat=changeIn(baseLabel,l=>1+l)
- const rate=changeIn(hitLabel,l=>'×'+hitRate(l).toFixed(2))
- return (level,next)=>(next>blockSize?rate:flat)(level,next)
-}
+ 1+hammerBonus(normal)+hammerBonus(permanent,permanentFactor)
+const hammerEffect=label=>changeIn(label,l=>powerText(l,hammerDamage(0,l)))
 const initialReach=10
 const gatherReach=level=>level?initialReach*(1+(level-1)/2):0
 const projects=[
@@ -2127,13 +2158,13 @@ const projects=[
  ['hatch','抱卵の研究',2,1,5,['pair'],changeIn('ヒナの誕生率',l=>'×'+(1+l*.2).toFixed(1))],
  ['luck','幸運の羽',3,2,5,['hatch'],changeIn('レア以上の確率',l=>'＋'+l*2+'%')],
  ['area','氷原の測量',4,2,5,['hatch'],changeIn('群れの上限',l=>'＋'+4*l,'羽')],
- ['power','木づちの改良',1,1,10,[],hammerEffect('基礎威力','一打の威力')],
+ ['power','木づちの改良',1,1,10,[],hammerEffect('基礎威力')],
  ['aim','狙い打ち',2,1,5,['power'],changeIn('会心率',l=>'＋'+3*l+'%')],
  ['echo','共鳴の研究',3,1,5,['aim'],changeIn('殻の波紋',l=>'Lv.'+l)],
  ['intern','見習い助手',3,0,1,[],()=> '助手が1人加わる'],
  ['gather','コイン拾い',3,2,3,['intern'],changeIn('助手の回収半径',gatherReach)],
  ['rest','休憩小屋',2,1,4,['intern'],changeIn('休憩時間の短縮',l=>l*20+'%')],
- ['tools','助手の装備',3,1,5,['rest'],hammerEffect('助手の基礎威力','助手の一打')],
+ ['tools','助手の装備',3,1,5,['rest'],hammerEffect('助手の基礎威力')],
  ['pass','最後の卵',50,0,1,['fund','area','echo'],()=> '次の群れで、最後の卵が待っている。']
 ]
 const projectById=new Map(projects.map(row=>[row[0],row]))
@@ -2166,9 +2197,12 @@ const stats=(change='',n=0)=>{
  }
 }
 const prices=new Map()
-function cost(row){
+const playerHammer=upgrades.find(([id])=>id==='hammer')
+const cost=row=>costAt(row,base(row[0]))
+function costAt(row,level){
+ if(row[0]==='strength'&&s.cleared)row=playerHammer
  const [id,,first,ratio]=row
- const level=base(id),discount=lab('deal')
+ const discount=lab('deal')
  const k=id+':'+level+':'+discount
  if(!prices.has(k)){
   if((id==='hammer'||id==='strength')&&level>=blockSize){
@@ -2190,11 +2224,13 @@ function cost(row){
  return prices.get(k)
 }
 const available=id=>!['strength','agility'].includes(id)||stats().crew>0
-function details(id,l,max){
- const a=stats(),b=stats(id,max?l:l+1)
+function details(id,l,max,target=l+1){
+ const a=stats(),b=stats(id,max?l:target)
  function delta(k,end=''){
   const start=a[k],next=b[k]
-  return '<span class="change">'+fmt(start)+(max||start===next?'':' → '+fmt(next))+end+'</span>'
+  const show=k==='hammer'?n=>powerText(lab('power'),n):k==='strength'?n=>powerText(lab('tools'),n):fmt
+  const current=show(start),targetText=show(next)
+  return '<span class="change">'+current+(max||current===targetText?'':' → '+targetText)+end+'</span>'
  }
  switch(id){
   case 'hammer':return '一打の威力 '+delta(id)
@@ -2475,6 +2511,7 @@ function acceptDiscovery(){
 $('#acceptDiscovery').onclick=acceptDiscovery
 discovery.oncancel=e=>{e.preventDefault();acceptDiscovery()}
 function list(){
+ $('#buyCount').hidden=page!=='shop'
  const pane=page==='lab'?$('#talents'):$('#list')
  pane.replaceChildren();buttons=[]
  if(page==='guide'){
@@ -2705,12 +2742,32 @@ function makeRow(id,name){
  b.insertAdjacentHTML('beforeend','<div>'+name+'<em></em><small></small></div><span class="price"><span></span></span>')
  return b
 }
+let buyAmount=1
+const buyModes=[[1,$('#buy1')],[10,$('#buy10')],[100,$('#buy100')],[Infinity,$('#buyMax')]]
+for(const [amount,button] of buyModes)button.onclick=()=>{
+ buyAmount=amount
+ for(const [n,b] of buyModes)b.setAttribute('aria-pressed',String(n===amount))
+ hud()
+}
+// Quote each level separately so the discount and rounding match single buys.
+function quote(row,amount=buyAmount){
+ const from=base(row[0]),end=Math.min(row[4],from+amount)
+ let target=from,fee=0
+ while(target<end){
+  const next=fee+costAt(row,target)
+  // If nothing is affordable, still display the price of the next level.
+  if(amount===Infinity&&target>from&&next>s.coins)break
+  fee=next
+  target++
+ }
+ return {target,fee}
+}
 function purchase(row,auto=false){
- const [id,,,,max]=row,fee=cost(row)
- if(base(id)>=max||s.coins<fee||!available(id))return
- s.coins=addMoney(s.coins,-fee);s.levels[id]=base(id)+1
+ const id=row[0],from=base(id),{target,fee}=quote(row,auto?1:buyAmount)
+ if(target===from||s.coins<fee||!available(id))return
+ s.coins=addMoney(s.coins,-fee);s.levels[id]=target
  if(!auto){tone(480,700);tone(720,1100,.15,.08)}
- if(id==='crew'&&base(id)===1&&page==='shop')relist()
+ if(id==='crew'&&from===0&&page==='shop')relist()
  else hud()
  save()
 }
@@ -2783,11 +2840,12 @@ function hud(){
  }
  for(const [b,row] of buttons){
   const [id,name,,,limit]=row,l=base(id),max=l>=limit
-  b.disabled=max||s.coins<cost(row)
-  b.querySelector('em').textContent='Lv. '+l
-  b.querySelector('small').innerHTML=details(id,l,max)
-  b.lastChild.lastChild.textContent=max?'MAX':fmt(cost(row))
-  b.title=name+(max?' 最大レベル':'　'+fmt(cost(row))+'枚')
+  const {target,fee}=quote(row)
+  b.disabled=max||s.coins<fee
+  b.querySelector('em').textContent='Lv. '+l+(buyAmount!==1&&!max?' → '+target:'')
+  b.querySelector('small').innerHTML=details(id,l,max,target)
+  b.lastChild.lastChild.textContent=max?'MAX':fmt(fee)
+  b.title=name+(max?' 最大レベル':'　Lv.'+l+' → '+target+'　'+fmt(fee)+'枚')
  }
 }
 function relist(){
@@ -3184,7 +3242,7 @@ function showHowTo(welcome=false){
  releaseHand()
  $('#aimHint').textContent=hasTouch()&&s.touchOffset?'卵の下に指を置いて、木づちを合わせよう。':'卵を押すと、木づちでひと叩き。'
  $('#lessonPrice').hidden=base('hammer')>0
- if(!$('#lessonPrice').hidden)$('#lessonCost').textContent=cost(upgrades.find(([id])=>id==='hammer'))+'枚'
+ if(!$('#lessonPrice').hidden)$('#lessonCost').textContent=cost(playerHammer)+'枚'
  $('#bombTip').hidden=welcome
  const close=$('#closeHowTo')
  close.textContent=welcome?'ゲームを始める':'設定に戻る'
