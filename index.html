@@ -207,6 +207,7 @@ dialog:has(#buddyChoices){width:min(462px,95vw);max-height:94dvh;padding:17px;ba
 #pearls span{display:flex;align-items:center;gap:4px;line-height:1.1}
 #pearls b{font:400 clamp(22px,5.4vw,29px)/1.1 var(--pixel);white-space:nowrap}
 #pearls .icon{width:28px;height:28px}
+.bonusLine{width:fit-content;max-width:100%;margin:7px auto;padding:4px 10px;color:#59338b;background:#f1e6ff;border-radius:5px;font-size:clamp(12px,3.5vw,14px);line-height:1.45;text-wrap:balance}
 #income,#fresh{color:#2e5071;font-size:14px;margin:5px 0}
 #progress{appearance:none;display:block;width:100%;height:15px;border:2px solid #173957;background:#315578;margin:7px auto 4px;border-radius:3px;overflow:hidden}
 #progress::-webkit-progress-bar{background:#315578;box-shadow:inset 0 2px #1c405f}
@@ -689,13 +690,14 @@ nav button.active{color:#092847;border-color:#d2faff;background:linear-gradient(
      <span><i data-art="17"></i>転生で真珠</span><i aria-hidden="true"></i>
      <span><i data-art="13"></i>永久強化</span>
     </div>
-    <p>稼ぎに応じて真珠をもらって再出発！<br>使ったコインも累計収入に入るよ。<br>真珠で買った強化はずっと残るよ。</p>
+    <p>使ったコインも累計収入に入るよ。<br>まとめボーナスは最大15個！<br>真珠で買った強化はずっと残るよ。</p>
    </details>
    <div id="pearls">
     <div id="points">持っている真珠<span><i data-art="17"></i><b id="balance" aria-live="polite"></b>個</span></div>
     <div id="reward">今転生すると<span><i data-art="17"></i><b id="award"></b>個</span></div>
    </div>
    <div id="runSummary">
+    <div class="bonusLine" id="pearlBonus"></div>
     <div id="income"></div>
     <progress id="progress" aria-label="次の真珠まで"></progress>
     <div id="remaining"></div>
@@ -2060,8 +2062,8 @@ const hardnessAt=grade=>hardnessFactor**(grade-1)
 const salesAt=grade=>salesFactor**(grade-1)
 const hammerBonus=level=>level<=blockSize?level:
  Math.round(blockSize*hardnessFactor**((level-blockSize)/blockSize))
-// The first purchase unlocks ★2. Invert the pearl curve so each later
-// unlock needs another 5% of the original run's grade-adjusted income.
+// The first purchase unlocks ★2. Price grades on the base pearl curve,
+// before the flat, capped bonus for longer runs.
 const gradeFee=level=>Math.round(30*(salesFactor**level*(1+.05*level))**(1/surveyExponent))
 const upgrades=[
  // id, label, starting price, price ratio, level cap
@@ -2175,25 +2177,31 @@ function details(id,l,max){
 }
 
 const key='penguin-bay-survey-v2',rnd=Math.random,clamp=(x,a,b)=>Math.max(a,Math.min(b,x))
-const threshold=points=>Math.ceil(134*points**surveyExponent)
-function surveyPoints(income){
+const baseThreshold=points=>Math.ceil(134*points**surveyExponent)
+function basePearls(income){
  let n=Math.floor((income/134)**(1/surveyExponent))
  if(Number.isSafeInteger(n)){
-  if(income<threshold(n))n--
-  else if(income>=threshold(n+1))n++
+  if(income<baseThreshold(n))n--
+  else if(income>=baseThreshold(n+1))n++
  }
  return n
 }
-// At large balances a single pearl is no longer visible in the display
-// (and eventually n+1 === n). Measure the next visible milestone instead.
-function surveyProgress(income,add){
- const step=add<1e9?1:10**(Math.floor(Math.log10(add))-2)
- let from=Math.floor(add/step)*step
- if(step>1&&threshold(from)>income)from-=step
- if(step>1&&threshold(from+step)<=income)from+=step
- const start=threshold(from),goal=from+step,next=threshold(goal)
- return {start,next,goal,step,from}
+// Indexed only by this run's base pearls. Five pay out 10, eight pay
+// out 20, and the bonus stops growing at 10 to limit late-game inflation.
+const pearlBonuses=[0,0,0,1,2,5,7,9,12,14,15]
+const pearlBonus=base=>pearlBonuses[Math.min(base,pearlBonuses.length-1)]
+function surveyProgress(income){
+ const base=basePearls(income),bonus=pearlBonus(base)
+ // For very large balances even n+1 === n. Target the next visible step.
+ const step=base<1e9?1:10**(Math.floor(Math.log10(base))-2)
+ let from=Math.floor(base/step)*step
+ if(step>1&&baseThreshold(from)>income)from-=step
+ if(step>1&&baseThreshold(from+step)<=income)from+=step
+ const goal=from+step
+ return {base,bonus,add:base+bonus,step,start:baseThreshold(from),next:baseThreshold(goal),
+  from:from+pearlBonus(from),goal:goal+pearlBonus(goal)}
 }
+const pearlBreakdown=(base,bonus)=>'基本'+fmt(base)+'個 ＋ まとめボーナス'+bonus+'個'
 const volumeLevel=(n,fallback)=>Number.isFinite(n)?clamp(Math.round(n),0,10):fallback
 const touchOffset=value=>[0,48,72].includes(value)?value:48
 const hasTouch=()=>window.navigator?.maxTouchPoints>0||!!window.matchMedia?.('(any-pointer: coarse)').matches
@@ -2657,9 +2665,9 @@ function hud(){
  $('#gradeHud').textContent='★'+activeGrade()
  $('#flock').textContent=s.flock.length+' / '+stats().space
  const income=runIncome()
- const add=surveyPoints(income),{start,next,goal,step,from}=surveyProgress(income,add)
+ const {base:earned,bonus,add,start,next,goal,step,from}=surveyProgress(income)
  const remaining=fmt(Math.max(0,next-income))+'枚'
- const hidden=income<threshold(1)*.3&&firstRebirth()
+ const hidden=income<baseThreshold(1)*.3&&firstRebirth()
  const ready=add>0||s.ending==='queued'
  const message='累計収入 '+fmt(income)+'枚　'+(add?'今転生すると真珠を'+fmt(from)+'個獲得':'転生のしくみを見る')
  $('#navRebirth').classList.toggle('ready',ready)
@@ -2694,10 +2702,11 @@ function hud(){
    return
   }
   $('#depart').disabled=add<1&&s.ending!=='queued'
-  $('#departLabel').textContent=$('#depart').disabled?'累計'+fmt(threshold(1))+'枚で転生できます':'転生の確認へ'
+  $('#departLabel').textContent=$('#depart').disabled?'累計'+fmt(baseThreshold(1))+'枚で転生できます':'転生の確認へ'
   $('#runNote').textContent='コイン・通常強化・'+(lab('buddy')?'相棒以外の':'')+'群れはリセット。真珠・永久強化・図鑑は残ります。'
   const pending=income-s.income
   $('#award').textContent='＋'+fmt(from)
+  $('#pearlBonus').textContent=bonus?pearlBreakdown(earned,bonus):'累計'+fmt(baseThreshold(3))+'枚からまとめボーナス！'
   $('#income').textContent='今回の累計収入　'+fmt(income)+'枚'+(pending?'（未回収 '+fmt(pending)+'枚を含む）':'')
   $('#progress').max=next-start
   $('#progress').value=clamp(income-start,0,next-start)
@@ -2901,13 +2910,13 @@ function chooseBuddy(slot){
  dialog.showModal()
 }
 function departure(){
- const income=runIncome(),add=surveyPoints(income)
+ const {base,bonus,add,from:gain}=surveyProgress(runIncome())
  if((!add&&s.ending!=='queued')||s.pendingRun)return
  $('#back').textContent='キャンセル'
  const picks=selectedBuddies(),names=picks.filter(k=>k!==null).map(k=>types[k][0])
  const summary=picks.length?'<p id="buddyReview">相棒　'+(names.join('・')||'未選択')+'<br><small>出発前に選び直せます。</small></p>':''
- const gain=surveyProgress(income,add).from
- $('dialog section').innerHTML='<h2>転生しますか？</h2><p id="gain">真珠 ＋'+fmt(gain)+'個</p>'+summary+
+ const breakdown=bonus?'<div class="bonusLine">'+pearlBreakdown(base,bonus)+'</div>':''
+ $('dialog section').innerHTML='<h2>転生しますか？</h2><p id="gain">真珠 ＋'+fmt(gain)+'個</p>'+breakdown+summary+
   '<dl class="rebirthChanges"><dt>引き継ぐ</dt><dd>真珠・永久強化<br>図鑑・割った卵の記録</dd>'+
   '<dt>リセット</dt><dd>コイン・今回の累計収入<br>通常強化・'+(names.length?'相棒以外の':'')+'群れ・氷原の卵</dd></dl>'+
   '<p>'+(s.ending==='queued'?'次の群れで最後の卵が待っています。':'次は永久強化の画面です。<br>受け取った真珠で強化を選べます。')+'</p>'+
