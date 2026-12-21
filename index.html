@@ -794,7 +794,7 @@ nav button.active{color:#092847;border-color:#d2faff;background:linear-gradient(
   <div id="clearCast" aria-hidden="true"></div>
  </div>
  <p class="praise" id="clearPraise">おめでとう！ 最後の卵も割れたね！</p>
- <p id="clearMessage">これからも転生と強化をくり返して、<br>この雪原で無限に遊べるよ。</p>
+ <p id="clearMessage">観測手当・木づちの改良・助手の装備の<br>レベル上限がなくなったよ！<br>この雪原でこれからも無限に遊べるよ。</p>
  <button id="keepPlaying" autofocus>このまま続ける</button>
 </dialog>
 <dialog id="howTo" aria-labelledby="howToTitle">
@@ -2102,6 +2102,16 @@ const upgrades=[
 ]
 const changeIn=(label,value,unit='')=>(level,next)=>
  label+'　'+value(level)+(next===level?'':' → '+value(next))+unit
+// Permanent hammers add flat power through Lv.10. Every later level adds
+// one percentage point to the hit, including this run's hammer upgrades.
+const hitRate=level=>1+Math.max(0,level-blockSize)/100
+const hammerDamage=(normal,permanent)=>
+ (1+hammerBonus(normal)+Math.min(permanent,blockSize))*hitRate(permanent)
+function hammerEffect(baseLabel,hitLabel){
+ const flat=changeIn(baseLabel,l=>1+l)
+ const rate=changeIn(hitLabel,l=>'×'+hitRate(l).toFixed(2))
+ return (level,next)=>(next>blockSize?rate:flat)(level,next)
+}
 const initialReach=10
 const gatherReach=level=>level?initialReach*(1+(level-1)/2):0
 const projects=[
@@ -2117,16 +2127,17 @@ const projects=[
  ['hatch','抱卵の研究',2,1,5,['pair'],changeIn('ヒナの誕生率',l=>'×'+(1+l*.2).toFixed(1))],
  ['luck','幸運の羽',3,2,5,['hatch'],changeIn('レア以上の確率',l=>'＋'+l*2+'%')],
  ['area','氷原の測量',4,2,5,['hatch'],changeIn('群れの上限',l=>'＋'+4*l,'羽')],
- ['power','木づちの改良',1,1,10,[],changeIn('基礎威力',l=>1+l)],
+ ['power','木づちの改良',1,1,10,[],hammerEffect('基礎威力','一打の威力')],
  ['aim','狙い打ち',2,1,5,['power'],changeIn('会心率',l=>'＋'+3*l+'%')],
  ['echo','共鳴の研究',3,1,5,['aim'],changeIn('殻の波紋',l=>'Lv.'+l)],
  ['intern','見習い助手',3,0,1,[],()=> '助手が1人加わる'],
  ['gather','コイン拾い',3,2,3,['intern'],changeIn('助手の回収半径',gatherReach)],
  ['rest','休憩小屋',2,1,4,['intern'],changeIn('休憩時間の短縮',l=>l*20+'%')],
- ['tools','助手の装備',3,1,5,['rest'],changeIn('助手の基礎威力',l=>1+l)],
+ ['tools','助手の装備',3,1,5,['rest'],hammerEffect('助手の基礎威力','助手の一打')],
  ['pass','最後の卵',50,0,1,['fund','area','echo'],()=> '次の群れで、最後の卵が待っている。']
 ]
 const projectById=new Map(projects.map(row=>[row[0],row]))
+const endlessProjects=new Set(['pay','power','tools'])
 const finalProject=['最終目標',['pass']]
 const projectGroups=[
  ['基本の永久強化',['pay','power']],
@@ -2141,7 +2152,7 @@ const lab=(id)=>s.research[id]||0
 const stats=(change='',n=0)=>{
  const level=id=>id===change?n:base(id)
  const wave=level('wave')+lab('echo'),quality=level('nest'),fast=level('agility')
- const hammer=1+hammerBonus(level('hammer'))+lab('power')
+ const hammer=hammerDamage(level('hammer'),lab('power'))
  return {
   hammer,crit:5+level('crit')*5+lab('aim')*3,
   range:22+2*wave,depth:1+Math.floor(wave/4),percent:40+3*wave,
@@ -2150,7 +2161,7 @@ const stats=(change='',n=0)=>{
   ice:5+quality*3,gold:quality*.8,diamond:quality*.15,
   burst:level('burst')?1+level('burst'):0,
   space:20+level('space')*2+lab('area')*4,
-  crew:level('crew')+lab('intern'),strength:1+hammerBonus(level('strength'))+lab('tools'),
+  crew:level('crew')+lab('intern'),strength:hammerDamage(level('strength'),lab('tools')),
   agility:100+20*fast,rest:Math.max(.6,(4-fast*.3)*(1-.2*lab('rest')))
  }
 }
@@ -2522,18 +2533,23 @@ function list(){
 }
 const projectHidden=id=>id==='grade'&&!s.cleared
 const requirements=id=>projectById.get(id)[5].map(r=>Array.isArray(r)?r:[r,1])
-function projectFee(id,level,endless=false){
- const [,,first,step,cap]=projectById.get(id)
- return endless&&level>=cap
-  ?Math.round(30*(salesAt(maxGrade)*(1+(maxGrade-1+level-cap)*.05)*(1+level)/(1+cap))**(1/surveyExponent))
-  :typeof first==='function'?first(level):first+level*step
+function projectFee(id,level){
+ const [,,first,step]=projectById.get(id)
+ if(endlessProjects.has(id)&&level>=blockSize){
+  // Lv.11 costs 13 pearls, one more than the assistant's Lv.10.
+  // Price ten levels per grade, independent of the currently selected grade.
+  // Beyond the last grade only the time and income factors keep rising.
+  const blocks=(level-blockSize)/blockSize
+  const sales=salesAt(1+Math.min(blocks,maxGrade-1))
+  const income=(1+level)/(1+blockSize)
+  return Math.round(13*(sales*(1+.05*blocks)*income)**(1/surveyExponent))
+ }
+ return typeof first==='function'?first(level):first+level*step
 }
 function projectStatus(id){
  const cap=projectById.get(id)[4],level=lab(id)
- // Once the final grade and credits have both been reached, further earnings
- // can still buy permanent income. Keep grade and hammer caps unchanged.
- const endless=id==='pay'&&s.cleared&&unlockedGrade()===maxGrade
- const fee=projectFee(id,level,endless)
+ const endless=endlessProjects.has(id)&&s.cleared
+ const fee=projectFee(id,level)
  const missing=[]
  for(const [key,min] of requirements(id)){
   if(lab(key)<min)missing.push(projectById.get(key)[1]+(min>1?' Lv.'+min:''))
@@ -2652,10 +2668,12 @@ function refreshTalents(){
   const buyLabel=b.querySelector('.buyLabel')
   buyLabel.hidden=!s.pendingRun||disabled
   b.querySelector('em').textContent='Lv. '+level
-  b.querySelector('.effect').textContent=desc(level,max?level:level+1)+(id==='pay'&&max&&s.cleared?'　★99で上限解放':'')
-  b.querySelector('small').textContent=missing.length?'必要　'+missing.join('・'):''
-  b.querySelector('b').textContent=max?'取得済み':fee>=1000?fmt(fee):fee
-  b.querySelector('.fee').setAttribute('aria-label',max?'取得済み':'真珠 '+fmt(fee)+'個'+(buyLabel.hidden?'':'で'+buyLabel.textContent))
+  b.querySelector('.effect').textContent=desc(level,max?level:level+1)
+  b.querySelector('small').textContent=missing.length?'必要　'+missing.join('・'):max&&endlessProjects.has(id)?'クリア後に上限解放':''
+  // At high levels neighbouring pearl prices can round to the same three digits.
+  const price=endlessProjects.has(id)&&level>=maxGrade*blockSize?fee.toExponential(4):fee>=1000?fmt(fee):fee
+  b.querySelector('b').textContent=max?'取得済み':price
+  b.querySelector('.fee').setAttribute('aria-label',max?'取得済み':'真珠 '+price+'個'+(buyLabel.hidden?'':'で'+buyLabel.textContent))
   if(id==='pass'&&!max){
    // The locked card opens a checklist. It is still excluded from canBuy.
    b.disabled=false
