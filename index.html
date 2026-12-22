@@ -517,9 +517,7 @@ nav button.active{color:#092847;border-color:#d2faff;background:linear-gradient(
  grid-area:1/3;width:100%;max-width:none;padding:.3em .18em;gap:.16em;
  letter-spacing:0;font-size:clamp(14px,4.45cqi,21px)
 }
-#list button.longPrice .price{padding:1px;line-height:1;font-size:clamp(14px,4.35cqi,19px);text-align:center}
-#list button.longPrice .price .icon{display:none}
-#list button.longPrice .price span span{display:block;font-size:clamp(11px,3.2cqi,14px)}
+#list button.row.longPrice .price{padding-inline:1px;gap:.12em;font-size:clamp(12px,3.9cqi,18px)}
 #list button.row small{
  grid-column:1/-1;margin:0;line-height:1.45;height:calc(1.45em * var(--lines));
  font-size:clamp(12px,3.55cqi,15px);text-wrap:wrap
@@ -693,7 +691,7 @@ nav button.active{color:#092847;border-color:#d2faff;background:linear-gradient(
 <canvas id="field" aria-label="氷原の卵をクリックしてヒナを育てる"></canvas>
 <button id="bearToggle" type="button" hidden aria-pressed="true" aria-label="シロクマ助手の活動"><i data-art="19"></i></button>
 <header>
-<output aria-label="コイン"><i data-art="12"></i><span id="cash">0コイン</span></output>
+<output aria-label="コイン"><i data-art="12"></i><span id="cash">0</span></output>
 <output aria-label="割った卵"><i data-art="8"></i><span id="total">0</span><button id="gradeHud" hidden title="卵のグレードを変更"></button></output>
 <output aria-label="ペンギン"><i data-art="0"></i><span id="flock">2</span></output>
 <button id="surveyHud" hidden><i data-art="17"></i><span class="meter"><span><b id="hudPoints"></b><small id="hudNeed"></small></span><span id="hudTrack"><span id="hudFill"></span></span></span></button>
@@ -2468,19 +2466,20 @@ setInterval(save,1800);addEventListener('pagehide',save)
 const fmt=n=>n>=1e9?n.toExponential(2):n>=1e6?(n/1e6).toFixed(2)+'M':n.toLocaleString('en-US')
 // Keep the twelfths in the save and economy. Only the display uses whole coins.
 const coinFormat=new Intl.NumberFormat('en-US',{maximumFractionDigits:0})
-function coinText(value){
+function coinAmount(value){
  const n=Math.floor(value)
- if(n<1e9)return coinFormat.format(n)+'コイン'
+ if(n<1e9)return coinFormat.format(n)
  // Keep compact labels readable without decimal mantissas in the late game.
  const [digits,exponent]=String(n).split('e+')
  const power=exponent===undefined?digits.length-1:Number(exponent)
  const first=digits.replace('.','').slice(0,3).padEnd(3,'0')
- if(power>=20)return first+'e+'+(power-2)+'コイン'
+ if(power>=20)return first+'e+'+(power-2)
  const units=['','万','億','兆','京']
  const group=Math.floor(power/4),top=10**(4*group)
  const high=Math.floor(n/top),low=Math.floor(n/(top/10000))%10000
- return high+units[group]+(low?low+units[group-1]:'')+'コイン'
+ return high+units[group]+(low?low+units[group-1]:'')
 }
+const coinText=value=>coinAmount(value)+'コイン'
 let W=1000,H=800,U=1,clock=0,combo=0,ends=0,automatic=0,page='shop',crew=[]
 let aurora=0
 const dropLifetime=30
@@ -2994,7 +2993,7 @@ function showUpgradeIntro(canBuy){
 }
 function hud(){
  showBearToggle(stats().crew)
- $('#cash').textContent=coinText(s.coins)
+ $('#cash').textContent=coinAmount(s.coins)
  $('#total').textContent=fmt(s.total)
  $('#gradeHud').hidden=unlockedGrade()===1
  $('#gradeHud').textContent='★'+activeGrade()
@@ -3053,14 +3052,12 @@ function hud(){
   b.disabled=max||s.coins<fee
   const level=b.querySelector('em'),info=b.querySelector('small'),price=b.lastChild.lastChild
   const label='Lv. '+l+(buyAmount!==1&&!max?' → '+target:'')
-  const effect=details(id,l,max,target),priceText=max?'MAX':coinText(fee)
+  const effect=details(id,l,max,target),priceText=max?'MAX':coinAmount(fee)
   if(level.textContent!==label)level.textContent=label
   if(info.innerHTML!==effect)info.innerHTML=effect
   if(price.textContent!==priceText){
-   const long=priceText.length>6
-   b.classList.toggle('longPrice',long)
-   if(long)price.innerHTML=priceText.slice(0,-3)+'<span>コイン</span>'
-   else price.textContent=priceText
+   b.classList.toggle('longPrice',priceText.length>7)
+   price.textContent=priceText
   }
   b.title=name+(max?' 最大レベル':'　Lv.'+l+' → '+target+'　'+priceText)
  }
@@ -3695,7 +3692,7 @@ function hatch(e,roll=rnd,kindRoll=rnd){
 }
 function dropCoins(e,value){
  const [,,,,metal,pieces]=shells[e.tier]
- say(e,coinText(value),metals[metal].color)
+ say(e,coinAmount(value),metals[metal].color)
  // Consolidate a crowded drop into one full-value piece, still on the ice.
  const count=coins.length>300?1:pieces
  const start=rnd()*Math.PI*2
@@ -3715,7 +3712,7 @@ function dropGem(e,value,roll=rnd()){
  if(!amount)return
  // Land near the centre of the ring of coins so the bonus stays visible.
  coins.push({x:e.x,y:e.y,tx:e.x,ty:e.y,gem:true,t:0,amount})
- say({x:e.x,y:e.y-29*U/H},'ダイヤ '+coinText(amount),gemColor)
+ say({x:e.x,y:e.y-29*U/H},'ダイヤ '+coinAmount(amount),gemColor)
  tone(1320,1760,.18,.1)
 }
 function breakValue(e){
@@ -4160,7 +4157,7 @@ function drawCollection({amount,trail},t){
   }
  }
  g.save();g.globalAlpha=clamp((1.45-t)*4,0,1)
- label('一斉回収 ＋'+coinText(amount),W*.5,H*.32,'#ffea56',24)
+ label('一斉回収 ＋'+coinAmount(amount),W*.5,H*.32,'#ffea56',24)
  g.restore()
 }
 function drawHomeRun(f){
