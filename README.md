@@ -58,3 +58,13 @@ Lv.11の価格は3項目とも真珠13個です。観測手当はこれまでど
 ## 素材
 
 フォントのライセンスと効果音の出典は `index.html` の末尾に記載しています。
+
+### BGM
+
+最初の操作でBGMが流れ始めます。昼も夜も次の3曲を順番に繰り返します。歯車マークの「設定」でBGMの音量を調整でき、0にすると消音になります。
+
+1. [Morning Snowfields](https://peritune.com/blog/2026/01/02/morning_snowfields/)
+2. [Powder_Snow](https://peritune.com/blog/2021/12/24/powder_snow/)
+3. [Soft_Day2](https://peritune.com/blog/2019/04/25/soft_day2/)
+
+3曲とも [PeriTune](https://peritune.com/about/) の楽曲です（[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)）。公式のループ版MP3をそのまま使い、再生時に音量を調整しています。

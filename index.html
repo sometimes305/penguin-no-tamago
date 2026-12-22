@@ -691,7 +691,7 @@ nav button.active{color:#092847;border-color:#d2faff;background:linear-gradient(
  <div id="list"></div>
 </aside>
 </main>
-<audio id="bgm" loop preload="none"></audio>
+<audio id="bgm" preload="none" playsinline></audio>
 <template id="settingsPanel">
 <div class="volumes">
  <h2>設定</h2>
@@ -709,7 +709,7 @@ nav button.active{color:#092847;border-color:#d2faff;background:linear-gradient(
  <div class="volume-row">
   <label for="bgmVolume">
    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 5h6V4h5V3h3v14h-1v2h-5v-1h-1v-4h2v-1h2V8h-4v1h-4v10H9v2H3v-1H2v-4h2v-1h3z"/></svg>
-   BGM<small id="bgmHint">楽曲追加後に反映</small><b id="bgmVolumeValue" aria-hidden="true"></b>
+   BGM<small id="bgmHint"></small><b id="bgmVolumeValue" aria-hidden="true"></b>
   </label>
   <div class="volume-controls">
    <button id="bgmVolumeDown" aria-label="BGMを下げる"></button>
@@ -2436,28 +2436,68 @@ function resize(){
  if(W&&H&&(dialog.open||prestige.open||discovery.open||clearNotice.open||howTo.open))draw()
 }
 const bgm=$('#bgm')
+// Reuse one media element across songs, rebirths and the night field.
+const playlist=[
+ ['Morning Snowfields','sounds/music/morning-snowfields.mp3',1],
+ ['Powder Snow','sounds/music/powder-snow.mp3',.9],
+ ['Soft Day 2','sounds/music/soft-day-2.mp3',.91]
+]
+let songIndex=0,musicStarted=false,musicGain,failedSongs=0
 const lastTone=new Map()
 let audio,effects,mix
-function applyVolume(){
- bgm.volume=(s.bgmVolume/10)**2
- if(effects)effects.gain.value=s.sfxVolume/10
+function syncMusic(){
+ if(!musicStarted||document.hidden||!s.bgmVolume||failedSongs>=playlist.length){
+  if(bgm.paused===false)bgm.pause()
+  return
+ }
+ if(bgm.paused)bgm.play().catch(()=>{}) // Retry on the next user gesture.
 }
-applyVolume()
+function applyVolume(){
+ const volume=(s.bgmVolume/10)**2*playlist[songIndex][2]
+ if(musicGain)musicGain.gain.value=volume
+ else bgm.volume=volume
+ if(effects)effects.gain.value=s.sfxVolume/10
+ syncMusic()
+}
+function selectSong(index){
+ songIndex=index
+ const [name,path]=playlist[index]
+ // The offline build embeds the same tracks. Pages streams one file at a time.
+ bgm.src=bgm.dataset?.['song'+index]||path
+ const hint=$('#bgmHint')
+ if(hint)hint.textContent=name
+ applyVolume()
+}
+bgm.onended=()=>selectSong((songIndex+1)%playlist.length)
+bgm.onplaying=()=>{failedSongs=0}
+bgm.onerror=()=>{
+ if(++failedSongs<playlist.length)selectSong((songIndex+1)%playlist.length)
+}
+selectSong(0)
 function unlockAudio(){
- if(bgm.src&&bgm.paused)bgm.play().catch(()=>{})
- if(!window.AudioContext)return
- if(!audio){
-  audio=new AudioContext()
+ if(!audio&&window.AudioContext){
+  audio=new window.AudioContext()
   // Keep single notes linear, softening only peaks from overlapping sounds.
   mix=audio.createWaveShaper()
   mix.curve=Float32Array.of(-.8,-.69,-.5,-.25,0,.25,.5,.69,.8)
   effects=audio.createGain()
   mix.connect(effects).connect(audio.destination)
+  // iOS can ignore HTMLMediaElement.volume. Keep music on its own gain
+  // node so changing the effects slider never changes the soundtrack.
+  if(audio.createMediaElementSource){
+   const source=audio.createMediaElementSource(bgm)
+   musicGain=audio.createGain()
+   source.connect(musicGain).connect(audio.destination)
+   bgm.volume=1
+  }
   applyVolume()
  }
- if(audio.state==='suspended')audio.resume()
+ if(audio?.state==='suspended'||audio?.state==='interrupted')audio.resume().catch(()=>{})
+ musicStarted=true
+ syncMusic()
 }
 document.addEventListener('pointerdown',unlockAudio,true)
+document.addEventListener('pointerup',unlockAudio,true)
 document.addEventListener('keydown',unlockAudio,true)
 function tone(start,end,duration=.1,delay=0){
  if(!audio||!s.sfxVolume)return
@@ -3349,7 +3389,7 @@ function settings(){
   save()
  }
  $('#showHowTo').onclick=()=>showHowTo()
- if(bgm.src)$('#bgmHint').textContent=''
+ $('#bgmHint').textContent=playlist[songIndex][0]
  $('#settingsStats').textContent='群れ '+s.flock.length+' / '+stats().space+' 羽　最高 '+s.best+' 連鎖'
  $('#saveState').textContent=storage?'自動保存 ON':'保存できません'
  if(!dialog.open)dialog.showModal()
@@ -4210,7 +4250,7 @@ function draw(){
  if(handOnField())drawHammerCursor()
 }
 let last=0
-document.addEventListener('visibilitychange',()=>{last=0;shellPress=null;releaseHand()})
+document.addEventListener('visibilitychange',()=>{last=0;shellPress=null;releaseHand();syncMusic()})
 function frame(now){
  const elapsed=last?Math.max(0,(now-last)/1000):0,dt=Math.min(elapsed,.05);last=now
  if(film&&!document.hidden){
@@ -4381,7 +4421,17 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
 
-# ペンギンのたまご！　効果音
+# ペンギンのたまご！　BGMと効果音
+
+## BGM
+
+昼も夜も [PeriTune](https://peritune.com/about/) の次の3曲を順番に繰り返します。いずれも [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) で公開されている公式のループ版MP3をそのまま使い、再生時に音量を調整しています。
+
+1. [Morning Snowfields](https://peritune.com/blog/2026/01/02/morning_snowfields/)
+2. [Powder_Snow](https://peritune.com/blog/2021/12/24/powder_snow/)
+3. [Soft_Day2](https://peritune.com/blog/2019/04/25/soft_day2/)
+
+## 効果音
 
 効果音は「ミックス」に固定しています。叩く音は電子音、殻が割れる音は木づちと卵、コイン回収は氷と鈴です。産卵は無音です。爆弾卵には低い衝撃、氷のひび割れ、殻の破片、合成した低音とノイズを重ねた爆発音を使います。
 
@@ -4401,5 +4451,5 @@ Freesoundの以下の収録音はいずれも [CC0 1.0](https://creativecommons.
 | [low thump.wav](https://freesound.org/people/Reitanna/sounds/332670/) | Reitanna | 爆発 |
 | [Glockenspiel - C6](https://freesound.org/people/sgossner/sounds/373365/) | sgossner | コイン |
 
-ゲームに収録した音声ファイルは `wood-break.wav`、`ice-coin.wav`、`bomb.wav` の3つです。いずれも32 kHz、モノラル、16ビットPCMです。
+ゲームに収録した効果音のファイルは `wood-break.wav`、`ice-coin.wav`、`bomb.wav` の3つです。いずれも32 kHz、モノラル、16ビットPCMです。
 -->
