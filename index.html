@@ -459,22 +459,20 @@ nav button.active{color:#092847;border-color:#d2faff;background:linear-gradient(
 #list .row{padding:.65em .55em;min-height:5.15em}
 #list .row:enabled{background:linear-gradient(115deg,#235887,#15507d 62%,#154674 62%);border-color:#8aeaff;box-shadow:inset 0 2px #c6f7ff66,0 3px #0a223e,0 0 8px #54dfff46}
 #list .row:enabled:hover{border-color:white;background:#226496}
-#list .row:enabled:active{transform:translateY(2px)}
+#list button.row:active{transform:none}
+#list button.row:enabled:active{box-shadow:inset 0 0 0 2px #a5eeff,0 2px #0a223e}
 .row>canvas{background:linear-gradient(145deg,#d7f9ff,#79c4f4);border-radius:7px;box-shadow:inset 0 -3px #458ec6,inset 0 2px #fff;padding:3px}
 .row>canvas.icon{width:2.48em;height:2.48em}
 .row em{color:#a7dffa}
 .row small{color:#d7edff}
-#list .price{background:#adf5ff;color:#103350;box-shadow:inset 0 -2px #62b8de;min-width:3.35em}
+#list .price{background:#adf5ff;color:#103350;box-shadow:inset 0 -2px #62b8de}
 #list .row:disabled .price{background:#112745;color:#c3d9ea;box-shadow:inset 0 1px #071b34}
 @container (min-width:435px){
- #list .row em{display:inline-block;margin:0 0 0 .8em;vertical-align:middle}
  #list .row small{font-size:max(14px,.76em)}
- #list .price{font-size:max(20px,1.07em)}
 }
 @container (max-width:360px){
  #list .row{padding:.54em .46em;gap:.44em}
  #list .row>canvas.icon{width:2.17em;height:2.17em}
- #list .price{min-width:3em}
  #list .row small{font-size:12.5px}
 }
 @container (max-width:300px){
@@ -483,23 +481,42 @@ nav button.active{color:#092847;border-color:#d2faff;background:linear-gradient(
  #hudRebirth{right:-4px;font-size:12px;padding-inline:3px}
  #list .row small{font-size:12px}
  #list .row .change{display:inline;white-space:normal}
- #list .price{font-size:16px}
 }
 @media(max-aspect-ratio:1/1),(max-width:700px) and (orientation:portrait){
  aside{box-shadow:inset 0 2px #c5f3ff}
  nav{padding:.85em .75em .5em}
  #list .row{min-height:4.2em;padding:.5em .65em}
 }
-#list button.row em{white-space:normal;text-wrap:balance}
-@container (max-width:360px){
- #list button.row{padding-inline:.46em}
- #list button.row em{font-size:15px;letter-spacing:0}
- #list button.row .price{font-size:16px;letter-spacing:0;padding-inline:.3em;gap:.14em}
+/* Keep each tap target in place across MAX previews and automatic purchases.
+   The description gets the full row width and a fixed number of lines. */
+#buyCount:not([hidden])+#list{overflow-anchor:none}
+#list button.row{
+ --lines:1;display:grid;grid-template-columns:2.35em minmax(0,1fr) clamp(97px,31cqi,144px);
+ grid-template-rows:2.55em auto;gap:.3em .5em;padding:.53em .56em;min-height:0;
+ font-size:clamp(13px,4.45cqi,20px);-webkit-text-size-adjust:100%
 }
-@container (max-width:300px){
- #list button.row{flex-wrap:wrap;justify-content:space-between}
- #list button.row div{min-width:65%}
- #list button.row .price{margin-left:auto}
+#list button.row>*{pointer-events:none}
+#list button.row>canvas.icon{width:2.35em;height:2.35em}
+#list button.row div{white-space:nowrap;line-height:1.22}
+#list button.row em{font-size:clamp(14px,4.35cqi,19px);letter-spacing:0}
+#list button.row .price{
+ grid-area:1/3;width:100%;max-width:none;padding:.3em .2em;gap:.18em;
+ letter-spacing:0;font-size:clamp(15px,4.7cqi,21px)
+}
+#list button.row small{
+ grid-column:1/-1;margin:0;line-height:1.45;height:calc(1.45em * var(--lines));
+ font-size:clamp(12px,3.55cqi,15px);text-wrap:wrap
+}
+#list button:is([data-upgrade=wave],[data-upgrade=burst],[data-upgrade=agility]){--lines:2}
+#list button[data-upgrade=nest]{--lines:3}
+@container (max-width:309px){
+ #list button.row{grid-template-columns:2.35em 1fr 92px;grid-template-rows:2.4em 2.2em auto}
+ #list button.row div{display:contents}
+ #list button.row div span{grid-area:1/2/2/-1}
+ #list button.row em{grid-area:2/1/3/3;font-size:12px;margin:0}
+ #list button.row .price{grid-row:2;font-size:14px}
+ #list button:is([data-upgrade=hammer],[data-upgrade=feed],[data-upgrade=strength]){--lines:2}
+ #list button:is([data-upgrade=wave],[data-upgrade=burst]){--lines:3}
 }
 /* Discovery and guide share the rarity colors. */
 [data-rank]{--rank:#deefff;--ribbon:linear-gradient(#deefff,#b3cde5)}
@@ -2371,6 +2388,7 @@ const dropLifetime=30
 let coins=Array.isArray(s.drops)&&!s.pendingRun?s.drops.filter(k=>k.t<dropLifetime):[]
 delete s.drops
 let prints=[],notes=[],dust=[],links=[],homeRuns=[],buttons=[],hold=0,swing=0
+let shopPress=null
 for(const egg of s.eggs)egg.pending=false
 for(const {target,...impact} of s.impacts||[]){
  const a=s.eggs[target]
@@ -2521,6 +2539,7 @@ function acceptDiscovery(){
 $('#acceptDiscovery').onclick=acceptDiscovery
 discovery.oncancel=e=>{e.preventDefault();acceptDiscovery()}
 function list(){
+ shopPress=null
  $('#buyCount').hidden=page!=='shop'
  const pane=page==='lab'?$('#talents'):$('#list')
  pane.replaceChildren();buttons=[]
@@ -2567,11 +2586,9 @@ function list(){
    pane.append(toggle)
   }
   for(const row of upgrades){
-   const [id,name]=row
-   if(!available(id))continue
-   const b=makeRow(id,name)
+   if(!available(row[0]))continue
+   const b=makeRow(row)
    b.lastChild.prepend(icon(12))
-   b.onclick=()=>purchase(row)
    buttons.push([b,row]);pane.append(b)
   }
   if(!stats().crew)pane.insertAdjacentHTML('beforeend','<p class="hint">助手が加わると、専用の木づちと身軽さを強化できます。</p>')
@@ -2744,10 +2761,37 @@ function refreshTalents(){
  }
  return canBuy
 }
-function makeRow(id,name){
+function makeRow(row){
+ const [id,name]=row
  const b=document.createElement('button')
  b.className='row';b.append(upgradeIcon(id))
- b.insertAdjacentHTML('beforeend','<div>'+name+'<em></em><small></small></div><span class="price"><span></span></span>')
+ b.setAttribute('data-upgrade',id)
+ b.insertAdjacentHTML('beforeend','<div><span>'+name+'</span><em></em></div><small></small><span class="price"><span></span></span>')
+ // Touch capture can deliver pointerup to the original button even after
+ // the list moves. Check what is physically under the finger at release.
+ const pane=$('#list')
+ b.onpointerdown=e=>{
+  shopPress=e.isPrimary!==false&&e.button===0&&!b.disabled?
+   {button:b,id:e.pointerId,x:e.clientX,y:e.clientY,scroll:pane.scrollTop}:null
+ }
+ const stillOnRow=e=>shopPress?.button===b&&shopPress.id===e.pointerId&&
+  Math.abs(shopPress.scroll-pane.scrollTop)<1&&Math.hypot(e.clientX-shopPress.x,e.clientY-shopPress.y)<=10
+ b.onpointermove=e=>{
+  if(shopPress?.id===e.pointerId&&!stillOnRow(e))shopPress=null
+ }
+ b.onpointercancel=()=>{shopPress=null}
+ b.onpointerup=e=>{
+  if(!stillOnRow(e)||!b.contains(document.elementFromPoint(e.clientX,e.clientY)))shopPress=null
+  else shopPress.released=true
+ }
+ // Keep click as the only purchase path, including keyboard activation.
+ b.onclick=e=>{
+  const press=shopPress
+  shopPress=null
+  const pointerClick=e?.detail||e?.pointerType
+  if(pointerClick&&(!press?.released||press.button!==b||Math.abs(press.scroll-pane.scrollTop)>=1))return
+  if(!b.disabled)purchase(row)
+ }
  return b
 }
 let buyAmount=1
@@ -2865,9 +2909,12 @@ function hud(){
   const [id,name,,,limit]=row,l=base(id),max=l>=limit
   const {target,fee}=quote(row)
   b.disabled=max||s.coins<fee
-  b.querySelector('em').textContent='Lv. '+l+(buyAmount!==1&&!max?' → '+target:'')
-  b.querySelector('small').innerHTML=details(id,l,max,target)
-  b.lastChild.lastChild.textContent=max?'MAX':fmt(fee)
+  const level=b.querySelector('em'),info=b.querySelector('small'),price=b.lastChild.lastChild
+  const label='Lv. '+l+(buyAmount!==1&&!max?' → '+target:'')
+  const effect=details(id,l,max,target),priceText=max?'MAX':fmt(fee)
+  if(level.textContent!==label)level.textContent=label
+  if(info.innerHTML!==effect)info.innerHTML=effect
+  if(price.textContent!==priceText)price.textContent=priceText
   b.title=name+(max?' 最大レベル':'　Lv.'+l+' → '+target+'　'+fmt(fee)+'枚')
  }
 }
