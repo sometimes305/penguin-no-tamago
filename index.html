@@ -894,8 +894,332 @@ nav button.active{color:#092847;border-color:#d2faff;background:linear-gradient(
  <p class="lessonTip" id="bombTip" hidden><i data-art="18"></i>爆弾卵はひと叩きで爆発して、まわりの卵にもダメージ！</p>
  <button id="closeHowTo" autofocus>ゲームを始める</button>
 </dialog>
-<script>// Only the GRAVITY edition waits for the loader before starting the game.
+<script>const bayCloudEndpoint="https://penguin-bay-save.otopon-gravity-soundboard.workers.dev/save"
+const bayValidSnapshot=(()=>{
+// Game snapshots are untrusted input. Admit only known gameplay fields and
+// enums, especially where bay.js renders a value as markup or indexes sprites.
+const finite = Number.isFinite
+const amount = n => finite(n) && n >= 0
+const bool = v => typeof v === 'boolean'
+const integer = max => n => Number.isSafeInteger(n) && n >= 0 && n <= max
+const count = integer(Number.MAX_SAFE_INTEGER)
+const breed = integer(11)
+const grade = n => integer(99)(n) && n > 0
+const list = (max, check) => a => Array.isArray(a) && a.length <= max && a.every(check)
+const record = (fields, ...required) => o => {
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return false
+  for (const k of required) if (!Object.hasOwn(o, k)) return false
+  for (const k of Object.keys(o)) if (!Object.hasOwn(fields, k) || !fields[k](o[k])) return false
+  return true
+}
+
+const xy = record({ x: finite, y: finite }, 'x', 'y')
+const penguin = record({
+  x: finite, y: finite, kind: breed, lay: finite, age: amount, dir: n => n === 1 || n === -1,
+  goal: v => v === null || xy(v), act: v => [null, 'slide', 'tumble', 'nap'].includes(v),
+  strikeAt: xy, stun: finite, strikes: count, pose: finite, walk: finite, lastFoot: finite,
+  side: finite, timer: finite, ready: bool
+}, 'x', 'y', 'kind', 'lay', 'dir')
+const egg = record({
+  x: finite, y: finite, hp: amount, max: amount, tier: integer(3), grade,
+  burst: bool, gold: bool, pirate: bool, thinIce: bool, poop: bool, pending: bool,
+  born: finite, flash: finite, gild: finite, fromX: finite, fromY: finite
+}, 'x', 'y', 'tier', 'hp', 'max')
+const drop = record({
+  x: finite, y: finite, tx: finite, ty: finite, t: amount, amount,
+  gem: bool, metal: integer(2), phase: integer(3)
+}, 'x', 'y', 'tx', 'ty', 't', 'amount')
+const impact = record({
+  x: finite, y: finite, power: amount, depth: count, target: count, t: amount
+}, 'x', 'y', 'power', 'depth', 'target', 't')
+const levels = record({
+  hammer: integer(999), crit: integer(12), wave: integer(20), reach: integer(15),
+  feed: count, nest: integer(15), burst: integer(8), space: integer(10),
+  crew: integer(6), strength: integer(999), agility: integer(10)
+})
+const research = record({
+  pay: count, deal: integer(6), shopper: integer(1), fund: integer(5), grade: integer(98),
+  pair: integer(4), buddy: integer(2), hatch: integer(5), luck: integer(5), area: integer(5),
+  power: count, aim: integer(5), echo: integer(5), intern: integer(1), gather: integer(3),
+  rest: integer(4), tools: count, pass: integer(1)
+})
+const snapshot = record({
+  savedAt: count, layVersion: count, coins: amount, income: amount, points: amount,
+  total: count, best: count, dry: amount, grade, levels, research,
+  pendingRun: bool, cleared: bool, clearPending: bool, endingHits: integer(20),
+  ending: v => ['', 'queued', 'shell', 'shatter', 'white', 'popup', 'credits', 'done'].includes(v),
+  marks: list(20, pair => Array.isArray(pair) && pair.length === 2 && pair.every(finite)),
+  found: list(12, breed), pendingDiscoveries: list(12, breed),
+  seen: a => Array.isArray(a) && a.length === 4 && a.every(count),
+  buddyPool: list(12, count), buddies: list(2, v => v === null || breed(v)),
+  flock: list(60, penguin), eggs: list(168, egg), impacts: list(168, impact),
+  drops: list(8192, d => drop(d) && (d.gem || (d.metal !== undefined && d.phase !== undefined))),
+  auto: bool, bearsPaused: bool, howToSeen: bool,
+  touchOffset: n => [0, 48, 72].includes(n), sfxVolume: integer(10), bgmVolume: integer(10)
+}, 'coins', 'income', 'points', 'total', 'seen', 'levels', 'research', 'flock', 'eggs')
+
+function validSnapshot(s) {
+  return snapshot(s) && (s.pendingRun === true || s.flock.length > 0)
+    && (!s.impacts || s.impacts.every(impact => impact.target < s.eggs.length))
+}
+
+return validSnapshot
+})()
+// Runs only on the GRAVITY cloud route. The Pages URL never carries a player ID.
+async function bootGravityCloud(start,endpoint){
+ const origin='https://cdn.gravity.place',scope='penguin-bay:46622:v3:'
+ const send=m=>parent.postMessage(m,origin)
+ const read=key=>{try{return localStorage.getItem(key)}catch{return null}}
+ const parse=raw=>{try{return JSON.parse(raw)}catch{return null}}
+ const validVersion=v=>Number.isSafeInteger(v)&&v>=0
+ function legacySave(raw){
+  const data=parse(raw)
+  if(!data)return null
+  // Older versions stored these obsolete audio preferences. Validate the rest
+  // before reading any data from the shared GRAVITY origin into the game.
+  const {sound,sfxPack,soundVersion,...snapshot}=data
+  if(!bayValidSnapshot(snapshot))return null
+  if(sound===false&&snapshot.sfxVolume==null)snapshot.sfxVolume=0
+  return JSON.stringify(snapshot)
+ }
+ // Append after the game's own dialogs so its selectors continue to work.
+ const box=document.createElement('dialog')
+ box.id='cloudNotice'
+ box.setAttribute('aria-labelledby','cloudTitle')
+ box.style.cssText='background:linear-gradient(#1c426c,#0e2143);border-color:#98dcff;box-shadow:inset 0 3px #e4fbff,0 6px #07152f;max-height:92dvh'
+ box.oncancel=e=>e.preventDefault()
+ document.body.append(box)
+ function notice(title,detail='',choices=[]){
+  box.replaceChildren()
+  const h=document.createElement('h2')
+  h.id='cloudTitle';h.textContent=title
+  box.append(h)
+  if(detail){
+   const p=document.createElement('p')
+   p.style.whiteSpace='pre-line';p.textContent=detail
+   box.append(p)
+  }
+  const result=new Promise(resolve=>{
+   choices.forEach(([id,label],i)=>{
+    const button=document.createElement('button')
+    button.id=id;button.textContent=label
+    button.style.minHeight='46px'
+    if(!i)button.style.cssText+=';background:#92ffd3;border-color:#c8fff0;color:#0a1336'
+    button.onclick=()=>{box.close();resolve(id)}
+    box.append(button)
+   })
+  })
+  if(!box.open)box.showModal()
+  return result
+ }
+ const retry=['cloudRetry','再読み込み']
+ const reload=()=>location.reload()
+ function begin(bridge){
+  box.close()
+  start(bridge)
+ }
+ function guest(){
+  // A missing ID must never unlock the legacy save of the previous player.
+  const key=scope+'guest'
+  const bridge={scoped:true,guest:true,value:read(key),status:'ゲスト・端末保存のみ',save(raw){
+   try{localStorage.setItem(key,raw);bridge.status='ゲスト・端末保存のみ'}
+   catch{bridge.status='ゲスト・保存できません'}
+  }}
+  begin(bridge)
+ }
+ function profile(){
+  return new Promise(resolve=>{
+   function finish(m){
+    removeEventListener('message',receive)
+    clearTimeout(timer)
+    resolve(m)
+   }
+   function receive(e){
+    if(e.origin===origin&&e.source===parent&&e.data?.type==='bay:profile')finish(e.data)
+   }
+   const timer=setTimeout(()=>finish({}),6500)
+   addEventListener('message',receive)
+   send({type:'bay:identify'})
+  })
+ }
+ notice('セーブを確認中…')
+ const player=await profile()
+ if(player.guest)return guest() // The public share page outside the app reports ID 0.
+ const id=player.id
+ if(typeof id!=='string'||!/^[1-9]\d{0,19}$/.test(id)||!/^[a-f0-9]{64}$/.test(player.slot)){
+  const action=await notice('IDを確認できません','GRAVITYアプリから開き直してください。ゲストで遊んだ分はクラウドに保存されません。',[retry,['cloudGuest','ゲストで遊ぶ']])
+  return action===retry[0]?reload():guest()
+ }
+ const key=scope+player.slot
+ const caches=[read(key),player.cache].map(parse)
+  .filter(c=>validVersion(c?.version)&&bayValidSnapshot(parse(c.value)))
+  .sort((a,b)=>b.version-a.version||parse(b.value).savedAt-parse(a.value).savedAt)
+ const cache=caches[0]
+ const warning='IDと進み具合を外部サーバーに送ります。本人確認がないため、IDを知っている人もセーブを見たり変更したりできます。'
+ let enabled=cache?.enabled
+ if(typeof enabled!=='boolean'){
+  enabled=await notice('クラウドセーブを使う？','同じGRAVITYアカウントで、別の端末からも続きを遊べます。\n\n'+warning,[
+   ['cloudAccept','クラウドを使う'],['cloudLocal','この端末だけに保存']
+  ])==='cloudAccept'
+ }
+ async function request(data){
+  const controller=new AbortController()
+  const timer=setTimeout(()=>controller.abort(),9000)
+  try{
+   const body=JSON.stringify({...data,id})
+   const response=await fetch(endpoint,{method:'POST',body,credentials:'omit',cache:'no-store',
+    referrerPolicy:'no-referrer',redirect:'error',signal:controller.signal,
+    keepalive:data.op==='save'&&new Blob([body]).size<64000})
+   if(!response.ok)throw Object.assign(Error('sync'),{status:response.status})
+   return await response.json()
+  }finally{clearTimeout(timer)}
+ }
+ async function readRemote(minVersion){
+  const remote=await request({op:'load'})
+  if(!validVersion(remote?.version)||remote.version<minVersion||
+     (remote.version===0?remote.value!==null:!bayValidSnapshot(parse(remote.value))))throw Error('invalid response')
+  return remote
+ }
+ let version=cache?.version??0,value=cache?.value??null,imported=cache?.imported===true
+ let offline=false,dirty=cache?.dirty===true
+ if(enabled){
+  notice('セーブを読み込み中…')
+  let remote
+  try{
+   remote=await readRemote(version)
+  }catch{
+   if(!cache){
+    await notice('セーブを確認できません','通信状態を確認して、もう一度お試しください。クラウドのデータは変更していません。',[retry])
+    return reload()
+   }
+   const choice=await notice('クラウドに接続できません','この端末に残っているセーブで遊べます。別の端末で更新されている場合は同期を止めます。',[retry,['cloudOffline','端末のセーブで続ける']])
+   if(choice===retry[0])return reload()
+   offline=true
+  }
+  if(!offline&&remote.version>0&&(remote.version>version||!dirty)){
+   value=remote.value;version=remote.version;dirty=false
+  }
+ }
+ if(!value&&!player.claimed&&!read(scope+'imported')){
+  const old=[read('penguin-bay-survey-v2'),player.legacy].map(legacySave).filter(Boolean)
+   .sort((a,b)=>(parse(b).savedAt||0)-(parse(a).savedAt||0))[0]
+  if(old){
+   const choice=await notice('以前のセーブがあります',summary(old)+'\n\n自分のデータなら今のGRAVITYアカウントで続きを遊べます。',[
+    ['cloudImport','引き継いで遊ぶ'],['cloudNew','引き継がずに始める']
+   ])
+   if(choice==='cloudImport'){value=old;imported=dirty=true}
+  }
+ }
+ let writing=false,queued=false,stopped=false,localOk=false,backupOk=false,problem=''
+ let lastCloud=0,nextAttempt=version&&!offline?Date.now()+60000:0
+ const bridge={scoped:true,value,save,status:''}
+ function summary(raw){
+  const data=parse(raw)
+  return '割った卵 '+Number(data.total||0).toLocaleString('ja-JP')+' 個　真珠 '+Number(data.points||0).toLocaleString('ja-JP')+' 個'
+ }
+ function report(){
+  const local=localOk||backupOk
+  if(stopped)bridge.status='同期停止中'
+  else if(!enabled)bridge.status=local?'この端末に保存中':'端末に保存できません'
+  else if(writing)bridge.status='クラウドに保存中…'
+  else if(problem||offline)bridge.status=(problem||'通信エラー')+(local?'・端末のみに保存':'・保存できません')
+  else if(lastCloud)bridge.status='クラウド保存 '+new Date(lastCloud).toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'})
+  else bridge.status=version?'クラウド同期 ON':'クラウド保存待ち'
+  bridge.onchange?.()
+ }
+ function stop(){
+  stopped=true
+  report()
+  notice('別の画面で更新されました','古いセーブで上書きしないよう、同期を止めました。読み込み直すと新しいセーブに戻ります。',[retry]).then(reload)
+ }
+ function persist(){
+  const raw=JSON.stringify({version,value,dirty,enabled,imported})
+  try{
+   if(parse(localStorage.getItem(key))?.version>version)return stop()
+   localStorage.setItem(key,raw)
+   localOk=true
+   if(imported)localStorage.setItem(scope+'imported','1')
+  }catch{localOk=false}
+  send({type:'bay:cache',id,raw,imported})
+ }
+ addEventListener('message',e=>{
+  if(e.origin!==origin||e.source!==parent||e.data?.type!=='bay:cached'||e.data.id!==id)return
+  backupOk=e.data.ok===true
+  report()
+ })
+ async function flush(){
+  if(stopped||!enabled||!dirty)return
+  if(writing){queued=true;return}
+  const sent=value
+  writing=true;report()
+  try{
+   const result=await request({op:'save',version,value:sent})
+   if(result?.version!==version+1)throw Error('invalid response')
+   version=result.version
+   lastCloud=Date.now()
+   problem='';offline=false
+   dirty=value!==sent
+   persist()
+  }catch(error){
+   if(error.status===409)return stop()
+   problem=error.status===413?'容量オーバー':error.status===400?'セーブ形式エラー':'通信エラー'
+  }finally{
+   nextAttempt=Date.now()+60000
+   writing=false;report()
+   const again=queued&&!problem&&!stopped
+   queued=false
+   if(again)flush()
+  }
+ }
+ function save(raw,urgent){
+  if(stopped)return
+  value=raw;dirty=true
+  persist()
+  if(urgent||(!writing&&Date.now()>=nextAttempt))flush()
+  report()
+ }
+ if(!enabled)bridge.enable=async()=>{
+  const cancel=['cloudCancel','やめる']
+  if(await notice('クラウドセーブを使う？',warning,[['cloudAccept','セーブを確認する'],cancel])==='cloudCancel')return
+  notice('セーブを確認中…')
+  let remote
+  try{
+   remote=await readRemote(version)
+  }catch{
+   await notice('クラウドに接続できません','この端末のセーブで続けます。',[['cloudReturn','戻る']])
+   return
+  }
+  if(remote.version>0){
+   const choice=await notice('クラウドにセーブがあります','クラウド　'+summary(remote.value)+'\nこの端末　'+summary(value)+'\n\nクラウドから再開すると、この端末の進み具合は置き換わります。',[
+    ['cloudCancel','この端末のまま続ける'],['cloudResume','クラウドから再開']
+   ])
+   if(choice!=='cloudResume')return
+   version=remote.version;value=remote.value;dirty=false
+   enabled=true;persist();stopped=true
+   return reload()
+  }
+  enabled=true
+  delete bridge.enable
+  document.getElementById('cloudSave').textContent='今すぐクラウドに保存'
+  persist();flush()
+ }
+ if(value)persist()
+ if(stopped)return
+ report()
+ begin(bridge)
+}
+
+// Only the GRAVITY edition waits for the loader before starting the game.
 function bootBay(start){
+ if(location.hash==='#gravity-46622-cloud'&&parent!==window){
+  if(typeof bayCloudEndpoint!=='undefined')return bootGravityCloud(start,bayCloudEndpoint)
+  const retry=document.createElement('button')
+  retry.textContent='クラウドに接続できません。タップして再読み込み'
+  retry.style.cssText='position:fixed;inset:0;z-index:9999;background:#0a1336;color:white'
+  retry.onclick=()=>location.reload()
+  document.body.append(retry)
+  return
+ }
  const origin='https://cdn.gravity.place'
  if(location.hash!=='#gravity-46622'||parent===window)return start()
  let ready=false
@@ -2381,7 +2705,9 @@ function readSave(raw){
 }
 {
  let old
- try{old=readSave(localStorage.getItem(key))}catch{storage=false}
+ // The cloud bridge has already resolved the ID, local cache and server
+ // revision. The unscoped legacy slot may belong to another player.
+ if(!loader?.scoped)try{old=readSave(localStorage.getItem(key))}catch{storage=false}
  if(loader){
   const backup=readSave(loader.value)
   if(backup&&(!old||(backup.savedAt||0)>=(old.savedAt||0)))old=backup
@@ -2443,7 +2769,7 @@ function credit(amount){
  s.coins=addMoney(s.coins,amount)
  s.income=addMoney(s.income,amount)
 }
-function save(){
+function save(urgent=false){
  // Save positions and age, never the pointer, helper or screen-space animation.
  const drops=coins.map(({x,y,tx,ty,t,metal,phase,gem,amount})=>({x,y,tx,ty,t,metal,phase,gem,amount}))
  // Save targets by their index in this snapshot. A target that was already
@@ -2453,12 +2779,16 @@ function save(){
  const snapshot={...s,pendingDiscoveries:discoveries,drops,impacts}
  if(loader||s.savedAt)snapshot.savedAt=Date.now()
  const value=JSON.stringify(snapshot)
- try{localStorage.setItem(key,value);storage=true}catch{storage=false}
- loader?.save(value)
+ if(!loader?.scoped)try{localStorage.setItem(key,value);storage=true}catch{storage=false}
+ loader?.save(value,urgent===true||urgent?.type==='pagehide')
  updateSaveState()
 }
 function updateSaveState(){
  const label=$('#saveState')
+ if(loader?.scoped){
+  if(label)label.textContent=loader.status
+  return
+ }
  if(label)label.textContent=loader?.ok||storage?'自動保存 ON':loader?.ok===null?'保存確認中…':'保存できません。このまま閉じると、進み具合が失われることがあります。'
 }
 if(loader)loader.onchange=updateSaveState
@@ -2845,7 +3175,7 @@ function buildTalents(pane){
     s.research[id]=level+1
     if(id==='pass')return queueFinale()
     if(id==='grade')s.grade=unlockedGrade()
-    tone(560,1100);save();hud()
+    tone(560,1100);save(true);hud()
     if(s.pendingRun)upgradeMessage(name+' Lv. '+(level+1)+' に強化！',describe(level,level+1))
     if(id==='buddy')$('#buddyPanel').scrollIntoView?.({block:'nearest'})
     if(id==='grade')$('#gradePanel').scrollIntoView?.({block:'nearest'})
@@ -3267,7 +3597,7 @@ function departure(){
   if(s.pendingRun)return
   s={...blank(s),pendingRun:true,howToSeen:s.howToSeen,found:s.found,total:s.total,seen:s.seen,best:s.best,research:s.research,grade:s.grade,
    ending:s.ending,cleared:s.cleared,endingHits:s.endingHits,marks:s.marks,points:s.points+add,flock:[],buddyPool:buddyCounts(),buddies:picks}
-  clearField();save();dialog.close();openPrestige()
+  clearField();save(true);dialog.close();openPrestige()
  }
  dialog.showModal()
 }
@@ -3279,7 +3609,7 @@ function startRun(){
  delete s.buddyPool
  delete s.buddies
  for(let i=0;i<lab('pair');i++)s.flock.push({x:.2+.18*i,y:.8,kind:0,dir:1,lay:firstLay(),age:0})
- previousPage='shop';save();closePrestige()
+ previousPage='shop';save(true);closePrestige()
  aurora=4.6
  ;[523,659,784,1047].forEach((hz,i)=>tone(hz,hz*1.006,.52,i*.13))
  if(s.ending==='queued')enterFinaleStage('shell')
@@ -3298,7 +3628,7 @@ let film=null,shellPress=null
 function queueFinale(){
  s.ending='queued';s.endingHits=0;s.marks=[]
  $('#backToEgg').hidden=true
- tone(560,1100);save();hud()
+ tone(560,1100);save(true);hud()
  $('#perks').scrollTop=0
  if(s.pendingRun)upgradeMessage('最後の卵を解放！','次の群れで最後の卵が待っています。')
  $(s.pendingRun?'#startFlock':'#depart').focus()
@@ -3346,7 +3676,7 @@ function finishStaff(){
  finale.close()
  $('#staff').hidden=true
  aurora=0
- releaseHand();save();hud();syncNight()
+ releaseHand();save(true);hud();syncNight()
  restoreClearNotice()
 }
 function restoreClearNotice(){
@@ -3496,6 +3826,13 @@ function settings(){
  $('#showHowTo').onclick=()=>showHowTo()
  $('#bgmHint').textContent=playlist[songIndex][0]
  $('#settingsStats').textContent='群れ '+s.flock.length+' / '+stats().space+' 羽　最高 '+s.best+' コンボ'
+ if(loader?.scoped&&!loader.guest){
+  const now=document.createElement('button')
+  now.id='cloudSave'
+  now.textContent=loader.enable?'クラウドセーブを使う':'今すぐクラウドに保存'
+  now.onclick=()=>{save(true);loader.enable?.()}
+  $('#saveState').parentElement.before(now)
+ }
  updateSaveState()
  if(!dialog.open)dialog.showModal()
 }
@@ -4355,7 +4692,7 @@ function draw(){
  if(handOnField())drawHammerCursor()
 }
 let last=0
-document.addEventListener('visibilitychange',()=>{last=0;shellPress=null;releaseHand();if(document.hidden)save();syncMusic()})
+document.addEventListener('visibilitychange',()=>{last=0;shellPress=null;releaseHand();if(document.hidden)save(true);syncMusic()})
 function frame(now){
  const elapsed=last?Math.max(0,(now-last)/1000):0,dt=Math.min(elapsed,.05);last=now
  if(film&&!document.hidden){
