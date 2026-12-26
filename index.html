@@ -113,6 +113,8 @@ dialog:has(.volumes){background:linear-gradient(#1c426c,#0e2143);border-color:#9
 #touchOffset{font:inherit;font-size:16px;color:#f4fcff;background:#183a60;border:2px solid #5489b4;border-radius:8px;padding:7px;min-height:42px}
 .volumes footer{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px;font-size:13px;margin-top:10px;color:#c0ddf3}
 #saveState{color:var(--mint)}
+#cloudInfo{margin-top:8px;font-size:13px;line-height:1.6;color:#c0ddf3;text-align:left}
+#cloudInfo summary{cursor:pointer;text-align:center;padding:4px;color:var(--mint)}
 dialog:has(.volumes) #back{color:#102e50;background:linear-gradient(#c4f7ff,#74d6fa);border-color:#d9faff;box-shadow:0 3px #348ebd;margin:8px 0 4px;font-size:17px}
 @media(max-width:360px){.volume-row label{gap:5px}.volume-row small{font-size:11px}.volume-controls{gap:11px}}
 @media(max-aspect-ratio:1/1),(max-width:700px) and (orientation:portrait){
@@ -990,6 +992,7 @@ async function bootGravityCloud(start,endpoint){
  box.oncancel=e=>e.preventDefault()
  document.body.append(box)
  function notice(title,detail='',choices=[]){
+  ready()
   box.replaceChildren()
   const h=document.createElement('h2')
   h.id='cloudTitle';h.textContent=title
@@ -1015,6 +1018,7 @@ async function bootGravityCloud(start,endpoint){
  const retry=['cloudRetry','再読み込み']
  const reload=()=>location.reload()
  function begin(bridge){
+  ready()
   box.close()
   start(bridge)
  }
@@ -1042,7 +1046,16 @@ async function bootGravityCloud(start,endpoint){
    send({type:'bay:identify'})
   })
  }
- notice('セーブを確認中…')
+ // Avoid flashing a dialog during normal startup. Slow connections still get feedback.
+ const loading=document.createElement('div')
+ loading.style.cssText='position:fixed;inset:0;z-index:9999;background:#0a1336;color:#c0ddf3;display:grid;place-items:center'
+ loading.setAttribute('role','status')
+ document.body.append(loading)
+ const loadingTimer=setTimeout(()=>{loading.textContent='読み込み中…'},400)
+ function ready(){
+  clearTimeout(loadingTimer)
+  loading.remove()
+ }
  const player=await profile()
  if(player.guest)return guest() // The public share page outside the app reports ID 0.
  const id=player.id
@@ -1055,13 +1068,6 @@ async function bootGravityCloud(start,endpoint){
   .filter(c=>validVersion(c?.version)&&bayValidSnapshot(parse(c.value)))
   .sort((a,b)=>b.version-a.version||parse(b.value).savedAt-parse(a.value).savedAt)
  const cache=caches[0]
- const warning='IDと進み具合を外部サーバーに送ります。本人確認がないため、IDを知っている人もセーブを見たり変更したりできます。'
- let enabled=cache?.enabled
- if(typeof enabled!=='boolean'){
-  enabled=await notice('クラウドセーブを使う？','同じGRAVITYアカウントで、別の端末からも続きを遊べます。\n\n'+warning,[
-   ['cloudAccept','クラウドを使う'],['cloudLocal','この端末だけに保存']
-  ])==='cloudAccept'
- }
  async function request(data){
   const controller=new AbortController()
   const timer=setTimeout(()=>controller.abort(),9000)
@@ -1074,44 +1080,54 @@ async function bootGravityCloud(start,endpoint){
    return await response.json()
   }finally{clearTimeout(timer)}
  }
- async function readRemote(minVersion){
-  const remote=await request({op:'load'})
-  if(!validVersion(remote?.version)||remote.version<minVersion||
-     (remote.version===0?remote.value!==null:!bayValidSnapshot(parse(remote.value))))throw Error('invalid response')
-  return remote
- }
  let version=cache?.version??0,value=cache?.value??null,imported=cache?.imported===true
  let offline=false,dirty=cache?.dirty===true
- if(enabled){
-  notice('セーブを読み込み中…')
-  let remote
-  try{
-   remote=await readRemote(version)
-  }catch{
-   if(!cache){
-    await notice('セーブを確認できません','通信状態を確認して、もう一度お試しください。クラウドのデータは変更していません。',[retry])
-    return reload()
-   }
-   const choice=await notice('クラウドに接続できません','この端末に残っているセーブで遊べます。別の端末で更新されている場合は同期を止めます。',[retry,['cloudOffline','端末のセーブで続ける']])
-   if(choice===retry[0])return reload()
-   offline=true
+ const localOnly=cache?.enabled===false
+ let remote
+ try{
+  remote=await request({op:'load'})
+  if(!validVersion(remote?.version)||remote.version<version||
+     (remote.version===0?remote.value!==null:!bayValidSnapshot(parse(remote.value))))throw Error('invalid response')
+ }catch{
+  if(!cache||localOnly){
+   await notice('セーブを確認できません','通信状態を確認して、もう一度お試しください。セーブは変更していません。',[retry])
+   return reload()
   }
-  if(!offline&&remote.version>0&&(remote.version>version||!dirty)){
-   value=remote.value;version=remote.version;dirty=false
-  }
+  const choice=await notice('クラウドに接続できません','この端末に残っているセーブで遊べます。別の端末で更新されている場合は同期を止めます。',[retry,['cloudOffline','端末のセーブで続ける']])
+  if(choice===retry[0])return reload()
+  offline=true
  }
- if(!value&&!player.claimed&&!read(scope+'imported')){
-  const old=[read('penguin-bay-survey-v2'),player.legacy].map(legacySave).filter(Boolean)
+ // An older build could keep a separate save for this ID on this device.
+ // Never silently replace either side when the two records disagree.
+ if(!offline&&remote.version>0&&(localOnly||remote.version>version||!dirty)){
+  let keepLocal=false
+  if(localOnly&&value!==remote.value){
+   const choice=await notice('どちらの記録で続ける？','クラウド　'+summary(remote.value)+'\nこの端末　'+summary(value)+'\n\n選んだ記録で両方のセーブを更新します。',[
+    ['cloudResume','クラウドの記録で続ける'],['cloudKeepLocal','この端末の記録で続ける']
+   ])
+   keepLocal=choice==='cloudKeepLocal'
+  }
+  if(!keepLocal)value=remote.value
+  version=remote.version
+  dirty=keepLocal
+ }else if(localOnly||(!value&&!player.claimed&&!read(scope+'imported'))){
+  const old=localOnly?value:[read('penguin-bay-survey-v2'),player.legacy].map(legacySave).filter(Boolean)
    .sort((a,b)=>(parse(b).savedAt||0)-(parse(a).savedAt||0))[0]
   if(old){
-   const choice=await notice('以前のセーブがあります',summary(old)+'\n\n自分のデータなら今のGRAVITYアカウントで続きを遊べます。',[
+   const choice=await notice('以前のセーブがあります',summary(old)+'\n\n引き継ぐと、今のGRAVITYアカウントでこの記録をクラウドに保存します。',[
     ['cloudImport','引き継いで遊ぶ'],['cloudNew','引き継がずに始める']
    ])
-   if(choice==='cloudImport'){value=old;imported=dirty=true}
+   if(choice==='cloudImport'){
+    value=old;dirty=true
+    if(!localOnly)imported=true
+   }else if(localOnly){
+    try{localStorage.setItem(key+':previous',old)}catch{}
+    value=null;dirty=false
+   }
   }
  }
  let writing=false,queued=false,stopped=false,localOk=false,backupOk=false,problem=''
- let lastCloud=0,nextAttempt=version&&!offline?Date.now()+60000:0
+ let lastCloud=0,nextAttempt=version&&!offline&&!dirty?Date.now()+60000:0
  const bridge={scoped:true,value,save,status:''}
  function summary(raw){
   const data=parse(raw)
@@ -1120,7 +1136,6 @@ async function bootGravityCloud(start,endpoint){
  function report(){
   const local=localOk||backupOk
   if(stopped)bridge.status='同期停止中'
-  else if(!enabled)bridge.status=local?'この端末に保存中':'端末に保存できません'
   else if(writing)bridge.status='クラウドに保存中…'
   else if(problem||offline)bridge.status=(problem||'通信エラー')+(local?'・端末のみに保存':'・保存できません')
   else if(lastCloud)bridge.status='クラウド保存 '+new Date(lastCloud).toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'})
@@ -1133,7 +1148,8 @@ async function bootGravityCloud(start,endpoint){
   notice('別の画面で更新されました','古いセーブで上書きしないよう、同期を止めました。読み込み直すと新しいセーブに戻ります。',[retry]).then(reload)
  }
  function persist(){
-  const raw=JSON.stringify({version,value,dirty,enabled,imported})
+  // Keep older cached clients from prompting again after a rollback.
+  const raw=JSON.stringify({version,value,dirty,enabled:true,imported})
   try{
    if(parse(localStorage.getItem(key))?.version>version)return stop()
    localStorage.setItem(key,raw)
@@ -1148,7 +1164,7 @@ async function bootGravityCloud(start,endpoint){
   report()
  })
  async function flush(){
-  if(stopped||!enabled||!dirty)return
+  if(stopped||!dirty)return
   if(writing){queued=true;return}
   const sent=value
   writing=true;report()
@@ -1177,31 +1193,6 @@ async function bootGravityCloud(start,endpoint){
   persist()
   if(urgent||(!writing&&Date.now()>=nextAttempt))flush()
   report()
- }
- if(!enabled)bridge.enable=async()=>{
-  const cancel=['cloudCancel','やめる']
-  if(await notice('クラウドセーブを使う？',warning,[['cloudAccept','セーブを確認する'],cancel])==='cloudCancel')return
-  notice('セーブを確認中…')
-  let remote
-  try{
-   remote=await readRemote(version)
-  }catch{
-   await notice('クラウドに接続できません','この端末のセーブで続けます。',[['cloudReturn','戻る']])
-   return
-  }
-  if(remote.version>0){
-   const choice=await notice('クラウドにセーブがあります','クラウド　'+summary(remote.value)+'\nこの端末　'+summary(value)+'\n\nクラウドから再開すると、この端末の進み具合は置き換わります。',[
-    ['cloudCancel','この端末のまま続ける'],['cloudResume','クラウドから再開']
-   ])
-   if(choice!=='cloudResume')return
-   version=remote.version;value=remote.value;dirty=false
-   enabled=true;persist();stopped=true
-   return reload()
-  }
-  enabled=true
-  delete bridge.enable
-  document.getElementById('cloudSave').textContent='今すぐクラウドに保存'
-  persist();flush()
  }
  if(value)persist()
  if(stopped)return
@@ -3829,9 +3820,12 @@ function settings(){
  if(loader?.scoped&&!loader.guest){
   const now=document.createElement('button')
   now.id='cloudSave'
-  now.textContent=loader.enable?'クラウドセーブを使う':'今すぐクラウドに保存'
-  now.onclick=()=>{save(true);loader.enable?.()}
-  $('#saveState').parentElement.before(now)
+  now.textContent='今すぐクラウドに保存'
+  now.onclick=()=>save(true)
+  const info=document.createElement('details')
+  info.id='cloudInfo'
+  info.innerHTML='<summary>自動保存について</summary>GRAVITYのIDと進み具合をCloudflareに送信します。名前や画像は送りません。本人確認がないため、IDを知っている人も記録を見たり変更したりできます。'
+  $('#saveState').parentElement.before(now,info)
  }
  updateSaveState()
  if(!dialog.open)dialog.showModal()
